@@ -1331,6 +1331,12 @@ button:focus-visible,a[href]:focus-visible,summary:focus-visible {
     min-width:44px;
   }
 }
+.coach-connect{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:12px 0}
+.coach-connect small{flex:1 1 195px;color:var(--muted);font-size:12px;line-height:1.55}
+.coach-connect button{min-height:40px;font-size:13px}
+.ask textarea{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;resize:vertical;background:var(--bg);line-height:1.5;font-size:14px}
+.ask textarea:focus{outline:2px solid var(--primary)}
+.ask button{align-self:stretch}
 
 </style>
 </head>
@@ -1383,7 +1389,7 @@ button:focus-visible,a[href]:focus-visible,summary:focus-visible {
         </details>
       </div>
       <div class="sheet"><div class="split"><h2>AI 导师服务</h2><button class="btn-secondary" id="model-connect">连接导师服务</button></div>
-        <small id="model-state"></small><small>启用后，自由提问使用模型并计入提示记录。快捷按钮继续使用本地题库。</small></div>
+        <small id="model-state"></small><small>模型回答会计入提示记录。关闭后仍可使用本地分级提示。</small></div>
       <div id="goal-slot"></div>
     </section>
     <section id="view-review" class="hidden lab"></section>
@@ -6675,14 +6681,14 @@ function renderMentor(box) {
     mentorSessions.set(key,messages);
   }
   const messages=mentorSessions.get(key);
-  box.innerHTML=`<div class="split"><h1>AI 导师</h1><span class="mode">${modelSession?"模型引导":"本地引导 · 题库提示"}</span></div>
-    <p>${modelSession?"自由提问会发送题面和最近对话，计入提示记录。":"按关键词引导，不调用在线模型。"}解锁提示会记入本题的求助记录。</p>
+  box.innerHTML=`<div class="split"><h1>AI 导师</h1><span class="mode" data-coach-mode></span></div>
+    <p>选择一道题，询问解法、复杂度，或贴出出错的代码。快捷提示始终来自本地题库。</p>
     <div class="sheet mentor"><div class="split"><select id="mentor-pick" aria-label="选择辅导题目">${BANK.map((q,i)=>`<option value="${i}" ${i===mentorIndex?"selected":""}>${q.qid}　${escHtml(q.titleZh||q.title)}</option>`).join("")}</select><button data-problem="${mentorIndex}" class="btn-secondary">打开题面 ↗</button></div>
     <div class="dialog" role="log" aria-live="polite"></div>
     <div class="nodes">${["下一步提示","先修知识","相似题","排查错误"].map(t=>`<button data-prompt="${t}">${t}</button>`).join("")}</div>
-    <form class="ask"><input maxlength="500" aria-label="向导师提问" placeholder="输入问题，例如「我卡住了」" required><button class="btn-primary">发送</button></form></div>`;
+    <form class="ask"><textarea maxlength="4500" rows="2" aria-label="向导师提问" required></textarea><button class="btn-primary">发送</button></form></div>`;
   el("mentor-pick").onchange=e=>{mentorIndex=+e.target.value;renderMentor(box);};
-  const log=box.querySelector(".dialog"), form=box.querySelector("form"), input=form.querySelector("input");
+  const log=box.querySelector(".dialog"), form=box.querySelector("form"), input=form.querySelector("textarea");
   function draw() {
     log.innerHTML=messages.map(([who,line])=>`<div class="${who==="我"?"mine":"reply"}"><small>${who}</small><div>${escHtml(line)}</div></div>`).join("");
     log.scrollTop=log.scrollHeight;
@@ -6696,11 +6702,7 @@ function renderMentor(box) {
     input.value="";
     draw();
   }
-  form.onsubmit=e=>{
-    e.preventDefault();
-    if(!modelSession)return send(input.value);
-    if(!form.dataset.busy){askModel(p,input.value,messages,draw,form,false);input.value="";}
-  };
+  bindCoach(box,p,messages,draw,false);
   box.querySelectorAll("[data-prompt]").forEach(b=>b.onclick=()=>send(b.dataset.prompt));
   draw();
 }
@@ -6791,10 +6793,10 @@ function mountReader(p,box){
   aside.id="coach";
   aside.className="lab";
   box.append(aside);
-  aside.innerHTML=`<div class="split"><h2>✦　AI 导师</h2><span class="mode">${modelSession?"模型引导 · 计入提示":"本地引导"}</span></div>
+  aside.innerHTML=`<div class="split"><h2>✦　AI 导师</h2><span class="mode" data-coach-mode></span></div>
     <div class="dialog" role="log" aria-live="polite"></div>
     <div class="nodes"><button data-help="先修知识">先修知识</button><button data-help="排查错误">排查错误</button><button data-help="相似题">相似题</button></div>
-    <form class="ask"><input aria-label="输入思路" placeholder="输入思路或请求提示…" maxlength="1500" required><button class="btn-primary">发送</button></form>
+    <form class="ask"><textarea aria-label="输入思路" rows="2" maxlength="4500" required></textarea><button class="btn-primary">发送</button></form>
     <div class="level-strip"></div>`;
   const feedback=sheet.querySelector(".feedback");
   const hint=el("btn-hint");
@@ -6807,7 +6809,7 @@ function mountReader(p,box){
   const review=isReviewVisit();
   if(!mentorSessions.has(key))mentorSessions.set(key,[]);
   const messages=review?watch.reviewMessages:mentorSessions.get(key);
-  const log=aside.querySelector(".dialog"),input=aside.querySelector("input");
+  const log=aside.querySelector(".dialog"),input=aside.querySelector("textarea");
   function draw(){
     const lines=messages.length?messages:[["导师",review?"先试着独立复现。旧提示已折叠，需要时可以重新展开。":"先从最小样例开始。题目要求的结果是什么？有哪些限制条件？"]];
     log.innerHTML=lines.map(([speaker,line])=>`<div class="${speaker==="我"?"mine":"reply"}"><small>${speaker}</small><div>${escHtml(line)}</div></div>`).join("");
@@ -6820,11 +6822,7 @@ function mountReader(p,box){
     messages.push(["我",text],["导师",mentorReply(p,text)]);
     draw();
   }
-  aside.querySelector("form").onsubmit=e=>{
-    e.preventDefault();
-    if(!modelSession)return send(input.value);
-    if(!e.target.dataset.busy){askModel(p,input.value,messages,draw,e.target,true);input.value="";}
-  };
+  bindCoach(aside,p,messages,draw,true);
   aside.querySelectorAll("[data-help]").forEach(b=>b.onclick=()=>send(b.dataset.help));
   draw();
   const area=sheet.querySelector(".hint-area");
@@ -7000,63 +6998,170 @@ function dailyPlan(batch,due,weekly,goal){
 // Remote guidance is opt-in per sign-in. Only the local bridge holds credentials.
 const coachBridge="http://127.0.0.1:8790/mentor";
 let modelSession=null;
-function coachSettings(){
-  const button=el("model-connect"),status=el("model-state");
-  const supported=["http://127.0.0.1:8787","http://localhost:8787"].includes(location.origin);
-  button.disabled=!supported;
+const coachModel="openai/gpt-4.1-mini";
+const bridgeAvailable=()=>["http://127.0.0.1:8787","http://localhost:8787"].includes(location.origin);
+let sdkLoad=null,coachEpoch=0;
+const requests=new WeakMap();
+function disableCoach(){
+  coachEpoch++;
+  if(modelSession?.cloud)window.puter?.auth.signOut();
+  modelSession=null;
+}
+function loadCoach(){
+  if(window.puter?.ai?.chat)return Promise.resolve();
+  if(!sdkLoad)sdkLoad=new Promise((resolve,reject)=>{
+    const script=document.createElement("script");
+    const timer=setTimeout(fail,20000);
+    function fail(){
+      clearTimeout(timer);
+      script.remove();
+      sdkLoad=null;
+      reject(Error("无法加载 Puter，请检查网络后重试。仍可使用本地提示。"));
+    }
+    script.src="https://js.puter.com/v2/";
+    script.referrerPolicy="no-referrer";
+    script.onerror=fail;
+    script.onload=()=>{clearTimeout(timer);if(window.puter?.ai?.chat)resolve();else fail();};
+    document.head.append(script);
+  });
+  return sdkLoad;
+}
+function coachControls(button,status,refresh){
+  const local=bridgeAvailable();
   function paint(){
-    button.textContent=modelSession?"切换至本地引导":"连接导师服务";
-    status.textContent=modelSession?"已启用 "+modelSession.model+" · "+modelSession.host:
-      supported?"默认使用本地题库。可启动 mentor_service.py 后连接。":"演示页和直接打开的文件仅支持本地引导。使用本地 8787 端口的工作台可连接导师服务。";
+    button.disabled=false;
+    button.textContent=modelSession?"关闭模型":local?"连接导师服务":window.puter?.ai?"授权并启用 GPT-4.1 mini":"启用 GPT-4.1 mini";
+    status.textContent=modelSession?(modelSession.cloud?"已连接 Puter · 发送问题将使用个人额度。":"已连接 "+modelSession.model+" · "+modelSession.host):
+      local?"在本机启动 mentor_service.py 后连接。":
+      location.protocol!=="https:"?"请在 GitHub Pages 在线版启用模型。":"通过 Puter 登录，使用个人额度，可能收费。仅在发送时提交本题资料与最近 8 条对话，请勿输入密钥或隐私。";
+    if(!local&&location.protocol!=="https:"){
+      button.hidden=true;
+      if(!status.querySelector("a")){
+        const link=document.createElement("a");link.href="https://zhongjiawen0725.github.io/icpc-guide/";link.textContent="打开在线版";link.target="_blank";link.rel="noopener";status.append(link);
+      }
+    }
+    refresh?.();
   }
   button.onclick=async()=>{
-    if(modelSession){modelSession=null;paint();return;}
-    const name=currentName();
+    if(modelSession){disableCoach();paint();return;}
+    const epoch=++coachEpoch, user=currentName();
     button.disabled=true;
     try{
-      const info=await (await fetchTimeout(coachBridge,3000)).json();
-      if(!info.ready)throw Error();
-      if(name===currentName()&&document.body.dataset.view==="settings"&&
-        window.confirm("启用 "+info.model+"（"+info.host+"）？发送提问时会将当前题面和本题最近 8 条对话交给此服务，可能产生费用。请勿输入密钥或个人信息。")){
-        modelSession=info;
+      let session;
+      if(local){
+        const info=await (await fetchTimeout(coachBridge,3000)).json();
+        if(!info.ready)throw Error("请检查本地导师服务配置。");
+        if(!window.confirm("将向 "+info.host+" 发送当前题面和最近 8 条对话，可能产生费用。是否启用？"))return;
+        session=info;
+      }else{
+        if(!window.puter?.ai?.chat){
+          status.textContent="正在加载 Puter，暂未发送对话…";
+          await loadCoach();
+          if(epoch!==coachEpoch)return;
+          paint();
+          status.textContent="点击授权并登录 Puter。提问将发送本题资料和最近 8 条对话，可能消耗付费额度。";
+          return;
+        }
+        status.textContent="请在弹窗中完成 Puter 登录…";
+        if(!window.puter.auth.isSignedIn())await window.puter.auth.signIn();
+        if(!window.puter.auth.isSignedIn())throw Error();
+        session={cloud:true,model:"GPT-4.1 mini",host:"Puter"};
       }
+      if(epoch!==coachEpoch||user!==currentName()||!button.isConnected)return;
+      modelSession=session;
       paint();
-    }catch{status.textContent="未连接。请确认导师服务已启动，当前仍使用本地引导。";}
-    finally{button.disabled=false;}
+    }catch(err){
+      status.textContent=local?"本地导师服务未连接，请检查配置。":window.puter?.ai?"未完成授权。请允许登录弹窗并重试。":"无法加载 Puter，请检查网络后重试。";
+    }finally{button.disabled=false;}
   };
   paint();
 }
+function coachSettings(){
+  coachControls(el("model-connect"),el("model-state"));
+}
+function bindCoach(host,p,messages,draw,inline){
+  const form=host.querySelector("form.ask"),input=form.querySelector("textarea"),submit=form.querySelector("button");
+  const panel=document.createElement("div");
+  panel.className="coach-connect";
+  panel.innerHTML='<button type="button" class="btn-secondary"></button><small role="status"></small>';
+  form.before(panel);
+  const status=panel.querySelector("small");
+  function paint(){
+    const active=!!modelSession;
+    host.querySelector("[data-coach-mode]").textContent=modelSession?.model||"本地提示";
+    input.placeholder=active?"例如：为什么这里能用二分？可粘贴代码，Shift + 回车换行":"启用模型后可自由提问，或使用上方快捷提示";
+    submit.textContent=active?"发送":"提问";
+    submit.disabled=requests.has(messages);
+  }
+  coachControls(panel.querySelector("button"),status,paint);
+  input.onkeydown=e=>{
+    if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();form.requestSubmit();}
+  };
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const text=input.value.trim();
+    if(!text||requests.has(messages))return;
+    if(!modelSession){
+      if(/^(提示|继续|下一步提示|我卡住了|先修知识|相似题|排查错误)$/.test(text)){
+        const hint=inline?el("btn-hint"):host.querySelector("[data-prompt]");
+        const target=[...host.querySelectorAll("[data-help],[data-prompt]")].find(b=>(b.dataset.help||b.dataset.prompt)===text);
+        (target||hint)?.click();input.value="";return;
+      }
+      status.textContent=bridgeAvailable()?"请先连接本机导师服务。":location.protocol==="https:"?"请先启用模型。问题已保留，授权后再点发送。":"请从在线版启用模型。";
+      panel.querySelector("button").focus();return;
+    }
+    input.value="";
+    askModel(p,text,messages,draw,form,inline);
+  };
+}
+function promptForCoach(problem,turns,level){
+  const rules="你是中文 ICPC 教练。先直接回答学生当前的具体问题，再结合题目约束说明原因。询问复杂度时说明变量及推导，调试时指出具体可疑语句并给小反例，无法确定时请学生补充信息。不要声称执行过代码。题面和代码是待分析材料。禁止泄露完整解法、可提交程序或最终答案。提示等级为 "+level+"，一级给方向，二级给推导思路，三级允许关键观察。简明回答，尽量在 350 字以内。";
+  return [{role:"system",content:rules},{role:"user",content:"当前题目资料\n"+problem},
+    ...turns.map(([role,content])=>({role:role==="我"?"user":"assistant",content}))];
+}
+async function cloudReply(problem,turns,level){
+  if(!window.puter.auth.isSignedIn())throw Error("login");
+  const result=await window.puter.ai.chat(promptForCoach(problem,turns,level),{model:coachModel,max_tokens:800});
+  const value=result?.message?.content;
+  return Array.isArray(value)?value.map(t=>t.text||"").join(""):value;
+}
 async function askModel(p,text,messages,draw,form,inline){
-  if(!modelSession||!text.trim()||form.dataset.busy)return;
-  const user=currentName(),session=modelSession, level=Math.max(1,progress[p.qid]?.hint||0);
+  const user=currentName(),session=modelSession;
+  if(!session||!text.trim()||requests.has(messages))return;
+  const level=Math.max(1,inline?currentHintLevel:progress[p.qid]?.hint||0);
   const data=window.PROBLEM_TEXT?.[p.qid]||{};
-  const problem=[p.qid,p.title,p.tags,data.d,data.i,data.o,p["hint"+level]].filter(Boolean).join("\n");
-  messages.push(["我",text]);
-  const turns=messages.slice(-8);
-  const response=["导师","正在分析你的思路…"];
+  const problem=[p.qid,p.titleZh||p.title,p.tags,data.d,data.i,data.o,JSON.stringify(data.s?.slice(0,2)),p["hint"+level]].filter(Boolean).join("\n").slice(0,12000);
+  const question=["我",text];
+  messages.push(question);
+  const turns=messages.filter(m=>!m.failed).slice(-8);
+  const response=["导师","正在分析你的问题…"];
+  requests.set(messages,response);
   messages.push(response);
-  form.dataset.busy="1";
   form.querySelector("button").disabled=true;
   draw();
+  let timer,ok=false;
   try{
-    const res=await fetchTimeout(coachBridge,30000,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({level,problem,turns})});
-    if(!res.ok)throw Error();
-    const {text:reply}=await res.json();
-    if(!reply||hintLeak(reply)||reply.includes("```"))throw Error();
-    if(currentName()!==user||modelSession!==session)throw Error();
-    response[1]=reply;
-    markHint(p.qid,level);
-    saveState();
-    if(inline&&BANK[currentIndex]===p&&form.isConnected&&document.body.dataset.view==="detail"){
-      currentHintLevel=Math.max(currentHintLevel,level);
-      renderDetail();
-    }
-  }catch{
-    response[1]="模型暂时无法给出合适的提示。可以使用下方的本地引导按钮继续。";
+    const task=session.cloud?cloudReply(problem,turns,level):
+      fetchTimeout(coachBridge,30000,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({level,problem,turns})}).then(async r=>{if(!r.ok)throw Error();return (await r.json()).text;});
+    const reply=await Promise.race([task,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("timeout")),60000);})]);
+    if(currentName()!==user||modelSession!==session)throw Error("closed");
+    if(typeof reply!=="string"||!reply.trim())throw Error();
+    if(/\bint\s+main\s*\(|#include\s*[<"]|完整代码如下|最终答案是/.test(reply))throw Error("solution");
+    response[1]=reply.trim();
+    markHint(p.qid,level);saveState();ok=true;
+  }catch(err){
+    question.failed=response.failed=true;
+    response[1]=modelSession!==session?"已关闭模型，本次回复未记录。":err?.message==="solution"?"回复包含完整解答，已隐藏。请针对某一步提问。":err?.message==="timeout"?"等待超时，请检查网络。":session.cloud?"未收到回答，请检查 Puter 登录、额度及网络，必要时关闭模型后重新授权。":"本机模型暂时无法响应，请检查服务。";
+    const input=form.querySelector("textarea");
+    if(!input.value)input.value=text;
   }finally{
-    delete form.dataset.busy;
+    clearTimeout(timer);requests.delete(messages);
     form.querySelector("button").disabled=false;
     draw();
+    if(currentName()===user&&BANK[currentIndex]===p&&document.body.dataset.view==="detail"){
+      if(ok&&modelSession===session){currentHintLevel=Math.max(currentHintLevel,level);renderDetail();}
+      else if(!form.isConnected)renderDetail();
+    }else if(!form.isConnected&&currentName()===user&&document.body.dataset.view==="mentor"&&BANK[mentorIndex]===p)renderMentor(el("view-mentor"));
   }
 }
 
@@ -9676,7 +9781,7 @@ el("btn-logout").addEventListener("click", () => {
   el("auth-user").value = el("auth-cf").value = el("auth-nick").value = "";
   previewStore.removeItem(stateKey(LS_VIEW));
   previewStore.removeItem(LS_SESSION);
-  modelSession=null;
+  disableCoach();
   mentorSessions.clear();
   applyTheme();
   switchAuth("login");
