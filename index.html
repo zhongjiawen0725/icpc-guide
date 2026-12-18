@@ -1307,6 +1307,31 @@ body[data-theme=dark] .rating[data-diff="4"],body[data-theme=dark] .rating[data-
  .reading .problem-actions button{width:auto;flex:1;padding:8px 6px;font-size:12px}
 }
 
+/* Give the entire control an immediate pressed state, including icon taps. */
+button, a[href], [role="button"], summary, select, label[for], input[type="checkbox"] {
+  touch-action: manipulation;
+}
+button:not(:disabled), [role="button"], summary {cursor:pointer}
+button svg, button svg * {pointer-events:none}
+button:not(:disabled):active, a[href]:active, [role="button"]:active {
+  transition:none!important;
+  filter:brightness(.89);
+  box-shadow:inset 0 0 0 2px #4565ed55;
+}
+button:focus-visible,a[href]:focus-visible,summary:focus-visible {
+  outline:3px solid #668aff;outline-offset:2px;
+}
+.task-line {cursor:pointer;touch-action:manipulation}
+.task-line:active {background-color:#4565ed1c;transition:none}
+.reader-dock :is(button,a), #btn-pt-toggle, .go-task {min-height:36px}
+@media (pointer:coarse), (max-width:760px) {
+  .reader-dock :is(button,a),.go-task,.nav-btn,.btn-mini,.btn-primary,.btn-secondary,
+  .btn-ghost,.switch button,.ask button,.lab .nodes button,#stopwatch, #btn-pt-toggle {
+    min-height:44px;
+    min-width:44px;
+  }
+}
+
 </style>
 </head>
 <body data-view="auth">
@@ -6342,13 +6367,13 @@ function gradeReview(e,remembered) {
 function renderReviewControls(p) {
   const box=el("review-controls");
   box.innerHTML="";
-  if(quizMode||detailFrom!=="review"||!reviewList().some(r=>r.p===p)) return;
+  if(quizMode||!isReviewVisit()||!reviewList().some(r=>r.p===p)) return;
   box.innerHTML='<div class="sheet split"><div><b>复习自评</b><small>只调整下次复习日期，通过情况以作答记录为准。</small></div><div><button data-grade="0" class="btn-secondary">还没掌握</button> <button data-grade="1" class="btn-primary">能独立复现</button></div></div>';
   box.querySelectorAll("[data-grade]").forEach(btn=>btn.onclick=()=>{
     const e=progress[p.qid];
     gradeReview(e,btn.dataset.grade==="1");
     saveState();
-    visitTraining("review");
+    if(detailFrom==="home") goNext(); else visitTraining("review");
     showToast("下次复习 · "+e.review.due);
   });
 }
@@ -6429,11 +6454,27 @@ function alpineScene(){
   </svg>`;
 }
 let taskTab="practice";
+let homePlan=[];
+function startHomeSession(i) {
+  // Keep today's displayed order, including scheduled reviews, then resume the batch.
+  const plan=homePlan.slice();
+  const start=plan.findIndex(t=>t.index===i);
+  const ordered=start<0?[{index:i},...plan]:[...plan.slice(start),...plan.slice(0,start)];
+  const seen=new Set(ordered.map(t=>t.index));
+  for(const item of ensureBatch().items){
+    const index=idxOf(item.qid);
+    if(index>=0&&!seen.has(index)&&!isSolved(item.qid)){
+      ordered.push({index});seen.add(index);
+    }
+  }
+  openDetail(i,{from:"home",session:ordered});
+}
 function renderHome(box) {
   const {weekly,days,streak}=activity(), goal=currentGoal()?.weekly||20;
   const due=reviewList().filter(r=>r.ready);
   const batch=ensureBatch();
   const plan=dailyPlan(batch,due,weekly,goal);
+  homePlan=plan.map(t=>({index:idxOf(t.qid),review:t.type==="复习"||t.type==="回顾"})).filter(t=>t.index>=0);
   const d=new Date(), today=dayKey(), weekday="日一二三四五六";
   const week=Array.from({length:7},(_,i)=>{
     const key=dayKey(d,i-6);
@@ -6516,11 +6557,12 @@ function bindTraining() {
   for(const view of Object.keys(trainingTitles)) {
     el("nav-"+view).onclick=()=>visitTraining(view);
     el("view-"+view).addEventListener("click",event=>{
-      const b=event.target.closest("button");
+      const b=event.target.closest("button")||event.target.closest(".task-line")?.querySelector(".go-task");
       if(!b) return;
       const {node,go,problem,origin}=b.dataset;
       if(node) {graphFocus=node;renderTraining("graph");}
       if(go) el("nav-"+go).click();
+      if(problem!==undefined&&view==="home"&&(b.classList.contains("start")||taskTab==="practice")) return startHomeSession(+problem);
       if(problem!==undefined) openDetail(+problem,{from:origin||view});
     });
   }
@@ -6762,7 +6804,7 @@ function mountReader(p,box){
   const status=sheet.querySelector(".detail-status");
   status.insertAdjacentHTML("beforeend",`<button id="stopwatch" aria-label="暂停或继续本次计时"></button>`);
   startWatch(p);
-  const review=detailFrom==="review";
+  const review=isReviewVisit();
   if(!mentorSessions.has(key))mentorSessions.set(key,[]);
   const messages=review?watch.reviewMessages:mentorSessions.get(key);
   const log=aside.querySelector(".dialog"),input=aside.querySelector("input");
@@ -6804,9 +6846,9 @@ function mountReader(p,box){
   dock.append(feedback);
   const next=document.createElement("button");
   next.className="btn-ghost";
-  next.textContent=trainingTitles[detailFrom]?"返回"+trainingTitles[detailFrom]:"下一题 →";
+  next.textContent="下一题 →";
   next.onclick=goNext;
-  if(!trainingTitles[detailFrom])dock.append(next);
+  if(detailFrom==="home"||!trainingTitles[detailFrom])dock.append(next);
   box.append(dock);
   sheet.querySelector("h2").insertAdjacentHTML("beforebegin",`<div class="question-code">${p.qid}　·　Rating ${p.rating}</div>`);
 }
@@ -7755,9 +7797,16 @@ async function syncCf(opts) {
   cfState.at = Date.now();
   cfState.source = got.source;
   saveCfCache();
+  const active=!quizMode&&detailFrom==="home"&&currentIndex>=0&&!el("view-detail").classList.contains("hidden")
+    ?BANK[currentIndex].qid:null;
+  const pending=active&&!isSolvedState(stateOf(active));
   applyCfAllToProgress();
   saveState();
   recomputeMastery();
+  if(pending&&isSolved(active)&&!autoNext){
+    lastResult={qid:active,ok:true,text:"Codeforces 已判定 AC"};
+    scheduleAutoNext(active,550);
+  }
 
   const matched = Object.keys(cfState.problems).length;
   const ac = Object.keys(cfState.problems).filter((q) => cfState.problems[q].ac).length;
@@ -7791,6 +7840,7 @@ async function autoCheckCf(p) {
     recomputeMastery();
     if (currentIndex >= 0 && BANK[currentIndex].qid === p.qid) {
       const ok = r.ac;
+      if(ok&&detailFrom==="home"&&!isSolvedState(before)&&!autoNext&&!el("view-detail").classList.contains("hidden")) scheduleAutoNext(p.qid,550);
       lastResult = {
         qid: p.qid, ok: ok,
         text: ok ? "CF 已判定 AC，已自动记为“" + stateMeta(stateOf(p.qid)).label + "”（无需手动确认）"
@@ -8357,9 +8407,12 @@ function saveTagFilter() {
 function tagsOf(p) {
   return (p.tags || "").split(/[,，]/).map((s) => s.trim()).filter(Boolean);
 }
+let cachedTagCounts;
 function tagCounts() {
+  if(cachedTagCounts) return cachedTagCounts;
   const c = {};
   BANK.forEach((p) => tagsOf(p).forEach((t) => { c[t] = (c[t] || 0) + 1; }));
+  cachedTagCounts=c;
   return c;
 }
 function tagChipHtml(t, counts) {
@@ -8515,12 +8568,19 @@ function renderList(){
 }
 
 /* ===================== 十三、题目详情 ===================== */
+let homeSession=null;
+let statementExpanded=true;
+function isReviewVisit(){
+  return detailFrom==="review"||!!homeSession?.[0]?.review;
+}
 function openDetail(i, opts) {
   const o = opts || {};
   cancelAutoNext();
   lastResult = null;
   stopWatch();
   currentIndex = i;
+  homeSession=o.session||null;
+  statementExpanded=true;
   /* 提示级别跟随本题已有记录（含 hintLog 兜底），避免“已用过三级提示却还能从头再请求” */
   const opened = progress[BANK[i].qid];
   const loggedLv = opened && Array.isArray(opened.hintLog)
@@ -8534,7 +8594,7 @@ function openDetail(i, opts) {
     detailQueuePos = -1;
   }
   detailFrom = o.from || detailFrom || "list";
-  if (detailFrom==="review") currentHintLevel=0; // 隐藏旧提示，保留历史求助记录
+  if (isReviewVisit()) currentHintLevel=0; // 隐藏旧提示，保留历史求助记录
   showView("detail");
   renderDetail();
   if (o.replace) replaceView({ view: "detail", from: detailFrom, index: i });
@@ -8711,7 +8771,7 @@ function mdLite(src) {
   return html.replace(/\u0000H(\d+)\u0000/g, function (m, i) { return held[Number(i)] || ""; });
 }
 
-function ptOpenState() { return previewStore.getItem("icpc_pt_open") !== "0"; }
+function ptOpenState() { return statementExpanded; }
 
 function renderProblemText(p) {
   const data = (window.PROBLEM_TEXT || {})[p.qid];
@@ -8730,7 +8790,7 @@ function renderProblemText(p) {
     '<div class="pt-head">' +
       '<span class="pt-title">题面</span>' +
       '<span class="pt-src">中文 · 洛谷镜像</span>' +
-      '<button id="btn-pt-toggle" class="btn-mini">' + (open ? "收起" : "展开阅读") + "</button>" +
+      '<button id="btn-pt-toggle" aria-expanded="' + open + '" class="btn-mini">' + (open ? "收起" : "展开阅读") + "</button>" +
     "</div>" +
     '<div class="pt-body"' + (open ? "" : " hidden") + ">" +
       (data.d ? "<h4>题目描述</h4>" + mdLite(data.d) : "") +
@@ -8797,7 +8857,7 @@ function renderDetail() {
     banner = '<div class="result-banner ' + (lastResult.ok ? "ok" : "bad") + '">' +
       '<div class="result-title">' + (lastResult.ok ? "✓ 已记录" : "✕ 已记录") + "</div>" +
       '<div class="result-text">' + lastResult.text + "</div>" +
-      (autoNext && autoNext.qid === p.qid ? '<div class="result-next">约 2 秒后自动进入下一题…</div>' : "") +
+      (autoNext && autoNext.qid === p.qid ? '<div class="result-next">正在进入下一题…</div>' : "") +
     "</div>";
   }
 
@@ -8881,8 +8941,10 @@ function renderDetail() {
   if (el("btn-editorial")) el("btn-editorial").addEventListener("click", () => openEditorial(p));
 
   if (el("btn-pt-toggle")) el("btn-pt-toggle").addEventListener("click", () => {
-    previewStore.setItem("icpc_pt_open", ptOpenState() ? "0" : "1");
-    renderDetail();
+    statementExpanded=!statementExpanded;
+    box.querySelector(".pt-body").hidden=!statementExpanded;
+    el("btn-pt-toggle").textContent=statementExpanded?"收起":"展开阅读";
+    el("btn-pt-toggle").setAttribute("aria-expanded",String(statementExpanded));
   });
 
   if (el("btn-cf-refresh")) el("btn-cf-refresh").addEventListener("click", async () => {
@@ -8964,6 +9026,7 @@ function resultText(qid, correct) {
 }
 
 function recordAnswer(correct) {
+  if(autoNext||quizMode||currentIndex<0)return;
   const p = BANK[currentIndex];
   markAnswer(p.qid, correct);
   saveState();
@@ -8972,7 +9035,7 @@ function recordAnswer(correct) {
   if (correct === 1) {
     const refreshed = maybeRefreshBatch();
     if (refreshed) lastResult.text += " 本批已完成，已生成下一批推荐。";
-    scheduleAutoNext(p.qid, 1800);
+    scheduleAutoNext(p.qid, detailFrom==="home"?550:1800);
   } else {
     cancelAutoNext();
   }
@@ -9002,6 +9065,22 @@ function scheduleAutoNext(qid, ms) {
 
 /* 切下一题：优先走当前推荐批次队列，其次走列表可见顺序 */
 function goNext() {
+  cancelAutoNext();
+  if(detailFrom==="home"){
+    const remaining=(homeSession||[]).slice(1).filter(t=>t.index!==currentIndex&&
+      (t.review||!isSolved(BANK[t.index].qid)));
+    if(!remaining.length){
+      const next=ensureBatch().items.find(t=>idxOf(t.qid)>=0&&idxOf(t.qid)!==currentIndex&&!isSolved(t.qid));
+      const index=next?idxOf(next.qid):BANK.findIndex((p,i)=>i!==currentIndex&&!isSolved(p.qid));
+      if(index<0){
+        renderDetail();
+        showToast("全部题目已完成，可以返回首页查看训练记录");
+        return;
+      }
+      remaining.push({index});
+    }
+    return openDetail(remaining[0].index,{from:"home",session:remaining,replace:true});
+  }
   if (trainingTitles[detailFrom]) return visitTraining(detailFrom);
   let nxt = -1;
 
