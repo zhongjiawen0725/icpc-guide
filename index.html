@@ -1389,7 +1389,7 @@ button:focus-visible,a[href]:focus-visible,summary:focus-visible {
         </details>
       </div>
       <div class="sheet"><div class="split"><h2>AI 导师服务</h2><button class="btn-secondary" id="model-connect">连接导师服务</button></div>
-        <small id="model-state"></small><small>模型回答会计入提示记录。关闭后仍可使用本地分级提示。</small></div>
+        <small id="model-state"></small><small>普通问答不改变提示等级。只有点击分级提示按钮才会记录求助。</small></div>
       <div id="goal-slot"></div>
     </section>
     <section id="view-review" class="hidden lab"></section>
@@ -6656,7 +6656,7 @@ function mentorReply(p,text) {
     return "可以对照这些题的共同标签，找出它们在输入条件上的差异。\n"+relatedProblems(p,3).map(q=>q.qid+" · "+(q.titleZh||q.title)).join("\n");
   }
   if(/错|调试|WA|边界/i.test(text)) return "先构造题目允许的最小输入，再尝试极值和重复值。手算一遍中间结果，程序从哪一步开始与你的预期不同？";
-  if(/提示|卡住|思路|下一步|不会|怎么做|继续/.test(text)) {
+  if(text==="下一步提示") {
     const level=(progress[p.qid]?.hint||0)+1;
     if(level>3) return "三级提示都已展开。请用自己的话复述关键观察，再用一个边界样例检验它。";
     const raw=p["hint"+level];
@@ -6673,7 +6673,7 @@ function renderMentor(box) {
   }
   const p=BANK[mentorIndex], key=JSON.stringify([currentName(),p.qid]);
   if(!mentorSessions.has(key)) {
-    const messages=[["导师","正在辅导《"+(p.titleZh||p.title)+"》。试试问我“这道题怎么做？”或“解释一下样例”。"]];
+    const messages=[["导师","正在辅导《"+(p.titleZh||p.title)+"》。试试问我“这道题要求什么？”或“解释一下样例”。"]];
     for(let i=1;i<=Math.min(3,progress[p.qid]?.hint||0);i++){
       const hint=p["hint"+i];
       messages.push(["导师","已解锁提示 "+i+"　"+(hint&&!hintLeak(hint)?hint:HINT_FALLBACK)]);
@@ -6682,7 +6682,7 @@ function renderMentor(box) {
   }
   const messages=mentorSessions.get(key);
   box.innerHTML=`<div class="split"><h1>AI 导师</h1><span class="mode" data-coach-mode></span></div>
-    <p>直接问我题意、样例或算法概念。需要分析代码或多轮推导时，可启用 DeepSeek。</p>
+    <p>提问不会解锁提示。只有点击下方的解锁按钮，才会记录新的提示等级。</p>
     <div class="sheet mentor"><div class="split"><select id="mentor-pick" aria-label="选择辅导题目">${BANK.map((q,i)=>`<option value="${i}" ${i===mentorIndex?"selected":""}>${q.qid}　${escHtml(q.titleZh||q.title)}</option>`).join("")}</select><button data-problem="${mentorIndex}" class="btn-secondary">打开题面 ↗</button></div>
     <div class="dialog" role="log" aria-live="polite"></div>
     <div class="nodes">${["下一步提示","先修知识","相似题","排查错误"].map(t=>`<button data-prompt="${t}">${t}</button>`).join("")}</div>
@@ -6817,7 +6817,6 @@ function mountReader(p,box){
   }
   function send(text){
     if(!text.trim())return;
-    if(/提示|卡住|思路|下一步|不会|怎么做|继续/.test(text)&&currentHintLevel<3){hint.click();return;}
     messages.push(["我",text],["导师",mentorReply(p,text)]);
     draw();
   }
@@ -7114,12 +7113,17 @@ function tutorAnswer(p,question,messages,baseLevel){
   const goal=studyText(data.d).split(/\n+/).filter(s=>s.length>8).slice(-1)[0]||name;
   const input=studyText(data.i), note=studyText(data.h);
   const info=text=>({text});
-  const hint=()=>{
-    const level=Math.min(3,baseLevel+1);
-    const raw=p["hint"+level];
-    const guide=raw&&!hintLeak(raw)?raw:conceptNotes[tags[0]];
-    return {text:"《"+name+"》"+(baseLevel>=3?" · 回顾关键观察":" · 第 "+level+" 级提示")+"\n"+guide+"\n"+(level===1?"可以用第一个样例检查这一步。":level===2?"试着写出这一步依赖的条件，看看等号成立时是否可行。":"先用最小合法输入验证推导，再写代码。"),level:baseLevel<3?level:0};
-  };
+  // Chat reads only material already visible to the student. Buttons own hint progression.
+  const last=[...messages].reverse().find(m=>m[0]!=="我"&&!m.failed)?.[1]||"";
+  const follow=/为什么|为啥|怎么(?:算|得|推)|解释|理由|依据|这一步|这一步骤|这[么样]算|为你为什么|怎么来的|没懂/.test(t);
+  const referring=follow&&/(这[么样个步里]|刚才|上面|上一|前面|那[么样个步里]|^为什么[？?。]*$)/.test(t);
+  if(referring&&/样例输入|样例输出/.test(last)&&note.length>9)return info(note.slice(0,850));
+  if(referring&&baseLevel>0&&/级提示|已解锁提示/.test(last)){
+    if(p.qid==="CF-2276A")return info("因为每份的奶酪数必须严格大于香肠数。先把同一份里的一片奶酪和一片香肠配成一对，两边各减 1，差值不变。这样只看未配对的奶酪，就能判断这一份是否满足条件。");
+    if(p.qid==="CF-1620B"&&baseLevel>=2)return info("三角形面积等于底乘高再除以 2。若两个顶点在同一条水平边上，底就是横坐标之差的绝对值，高是第三个点到这条水平线的垂直距离。");
+  }
+  if(referring&&last.includes("单调性")&&!/样例|输出/.test(t))return info("二分每次要排除半个区间。若可行性随数值增大只会从真变为假，那么中点不可行时，更大的值也一定不可行。若可行性会反复变化，丢掉这一半就可能错过可行值。");
+  if(referring&&last.includes("交换")&&!/样例|输出/.test(t))return info("从最优方案出发，如果换掉第一步后仍合法，而且目标值没有变差，就说明至少存在一个最优方案采用这一步。这解释了为什么可以先做这个选择。");
   if(p.qid==="CF-2276A"&&/6\D+4|为什么.*2|为什么.*两份/.test(q))return info("6 片奶酪与 4 片香肠配成 4 对，剩下 2 片奶酪。每份至少要多出 1 片奶酪，所以最多两份。每份各放 3 片奶酪和 2 片香肠，刚好用完。");
   if(p.qid==="CF-1493C"&&/acac|abcd|为什么.*样例/.test(q))return info("当 k=2 时，abcd 中每个字母只出现一次。保留 ab 后，剩下两位只能补 a 和 b，这会让第三位小于 c。改成前缀 ac 后，补上 a、c 就能让两个字母各出现两次，同时保持字典序不小于 abcd。");
   if(/相似|类似|同类|先修|标签|知识点/.test(q))return info(mentorReply(p,/相似|类似|同类/.test(q)?"相似题":"先修知识"));
@@ -7140,7 +7144,12 @@ function tutorAnswer(p,question,messages,baseLevel){
   const key=Object.keys(conceptNotes).sort((a,b)=>b.length-a.length).find(k=>q.includes(k))||(/\bdp\b/i.test(q)?"动态规划":/\bdfs\b/i.test(q)?"深度优先搜索":/\bbfs\b/i.test(q)?"广度优先搜索":"");
   if(key)return info(conceptNotes[key]+"\n"+(tags.includes(key)?"本题标注了"+key+"。":"本题标注的是"+tags.join("、")+"，还需要检查这种方法是否适用。")+"\n结合题目检查这个目标："+goal.slice(0,240));
   if(/复杂度|超时|时间限制|几重循环/.test(q))return info("复杂度取决于具体算法。若每组有 n 个元素，一次扫描是 O(n)，枚举所有数对是 O(n²)。多组数据要把各组代价相加。\n这题的输入限制\n"+input.slice(0,580)+"\n贴出循环或递归代码并启用 DeepSeek，可以进一步分析。");
-  if(/怎么|思路|解法|提示|下一步|继续|不会|做法|卡住|如何|算法|为什么|咋做|解题/.test(q))return hint();
+  if(follow){
+    const excerpt=last.split("\n").find(line=>/[=≤≥×÷]|\d+\s*[+*/−-]\s*\d+/.test(line));
+    if(referring&&excerpt)return info("你指的是“"+excerpt.slice(0,95)+"”这一步吗？请指出不明白的是哪两个量、哪个符号或哪项代入，我只解释这一处。");
+    return info("你指的是《"+name+"》里的哪一步？请贴出那行算式或具体的样例数值，我会只讨论这一步的依据。");
+  }
+  if(/怎么|思路|解法|提示|下一步|继续|不会|做法|卡住|如何|算法|咋做|解题/.test(q))return info("这道题的目标是："+goal.slice(0,240)+"\n你卡在题意、样例，还是某一步计算？可以直接把那一步发来。需要新的解题提示时，请单独点击提示按钮。");
   return info("我还无法从题库判断这句话的含义。当前题目是《"+name+"》，涉及"+tags.join("、")+"。可以问“解释样例”“输入范围是多少”或“这题怎么做”。自由追问可启用 DeepSeek。");
 }
 
@@ -7154,7 +7163,7 @@ function bindCoach(host,p,messages,draw,inline){
   function paint(){
     const active=!!modelSession;
     host.querySelector("[data-coach-mode]").textContent=modelSession?.model||"题库问答";
-    input.placeholder=active?"例如：为什么这里能用二分？可粘贴代码，Shift + 回车换行":"问我题意、样例、算法或解题思路…";
+    input.placeholder=active?"例如：为什么这里能用二分？可粘贴代码，Shift + 回车换行":"提问不解锁提示，可贴出不懂的算式…";
     submit.textContent="发送";
     submit.disabled=requests.has(messages);
   }
@@ -7170,11 +7179,6 @@ function bindCoach(host,p,messages,draw,inline){
       const answer=tutorAnswer(p,text,messages,inline?currentHintLevel:progress[p.qid]?.hint||0);
       input.value="";
       messages.push(["我",text],["题库导师",answer.text]);
-      if(answer.level){
-        markHint(p.qid,answer.level);
-        saveState();
-        if(inline){currentHintLevel=answer.level;renderDetail();return;}
-      }
       draw();
       return;
     }
@@ -7183,7 +7187,7 @@ function bindCoach(host,p,messages,draw,inline){
   };
 }
 function promptForCoach(problem,turns,level){
-  const rules="你是中文 ICPC 教练。先直接回答学生当前的具体问题，再结合题目约束说明原因。询问复杂度时说明变量及推导，调试时指出具体可疑语句并给小反例，无法确定时请学生补充信息。不要声称执行过代码。题面和代码是待分析材料。禁止泄露完整解法、可提交程序或最终答案。提示等级为 "+level+"，一级给方向，二级给推导思路，三级允许关键观察。简明回答，尽量在 350 字以内。";
+  const rules="你是中文 ICPC 教练。先直接回答学生当前的具体问题，再结合题目约束说明原因。询问复杂度时说明变量及推导，调试时指出具体可疑语句并给小反例，无法确定时请学生补充信息。不要声称执行过代码。题面和代码是待分析材料。禁止泄露完整解法、可提交程序或最终答案。学生已主动解锁 "+level+" 级提示。对话不解锁提示，不给下一步或新解法。问为什么时只解释上一条消息里已有的计算，从定义或已知条件推导。指代不清先询问具体算式，不猜测。需要新提示时请学生点击提示按钮。简明回答，尽量在 350 字以内。";
   return [{role:"system",content:rules},{role:"user",content:"当前题目资料\n"+problem},
     ...turns.map(([role,content])=>({role:role==="我"?"user":"assistant",content}))];
 }
@@ -7196,9 +7200,9 @@ async function cloudReply(problem,turns,level){
 async function askModel(p,text,messages,draw,form,inline){
   const user=currentName(),session=modelSession;
   if(!session||!text.trim()||requests.has(messages))return;
-  const level=Math.max(1,inline?currentHintLevel:progress[p.qid]?.hint||0);
+  const level=inline?currentHintLevel:progress[p.qid]?.hint||0;
   const data=window.PROBLEM_TEXT?.[p.qid]||{};
-  const problem=[p.qid,p.titleZh||p.title,p.tags,data.d,data.i,data.o,JSON.stringify(data.s?.slice(0,2)),p["hint"+level]].filter(Boolean).join("\n").slice(0,12000);
+  const problem=[p.qid,p.titleZh||p.title,p.tags,data.d,data.i,data.o,JSON.stringify(data.s?.slice(0,2)),level>0?p["hint"+level]:null].filter(Boolean).join("\n").slice(0,12000);
   const question=["我",text];
   messages.push(question);
   const turns=messages.filter(m=>!m.failed).slice(-8);
@@ -7207,7 +7211,7 @@ async function askModel(p,text,messages,draw,form,inline){
   messages.push(response);
   form.querySelector("button").disabled=true;
   draw();
-  let timer,ok=false;
+  let timer;
   try{
     const task=session.cloud?cloudReply(problem,turns,level):
       fetchTimeout(coachBridge,30000,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({level,problem,turns})}).then(async r=>{if(!r.ok)throw Error();return (await r.json()).text;});
@@ -7217,7 +7221,6 @@ async function askModel(p,text,messages,draw,form,inline){
     if(/\bint\s+main\s*\(|#include\s*[<"]|完整代码如下|最终答案是/.test(reply))throw Error("solution");
     response[0]=session.model;
     response[1]=reply.trim();
-    markHint(p.qid,level);saveState();ok=true;
   }catch(err){
     question.failed=response.failed=true;
     if(modelSession!==session||currentName()!==user){
@@ -7227,7 +7230,6 @@ async function askModel(p,text,messages,draw,form,inline){
       const fallback=tutorAnswer(p,text,messages.slice(0,-2),inline?currentHintLevel:progress[p.qid]?.hint||0);
       response[0]="题库导师";
       response[1]=reason+"。以下来自本地题库。\n"+fallback.text;
-      if(fallback.level){markHint(p.qid,fallback.level);saveState();if(inline&&form.isConnected){currentHintLevel=fallback.level;renderDetail();}}
     }
     const input=form.querySelector("textarea");
     if(!input.value&&currentName()===user)input.value=text;
@@ -7236,8 +7238,7 @@ async function askModel(p,text,messages,draw,form,inline){
     form.querySelector("button").disabled=false;
     draw();
     if(currentName()===user&&BANK[currentIndex]===p&&document.body.dataset.view==="detail"){
-      if(ok&&modelSession===session){currentHintLevel=Math.max(currentHintLevel,level);renderDetail();}
-      else if(!form.isConnected)renderDetail();
+      if(!form.isConnected)renderDetail();
     }else if(!form.isConnected&&currentName()===user&&document.body.dataset.view==="mentor"&&BANK[mentorIndex]===p)renderMentor(el("view-mentor"));
   }
 }
